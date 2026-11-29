@@ -71,6 +71,7 @@ CACHE_FILL: dict[str, Any] = {
 TOOL_ANNOTATIONS: dict[str, dict[str, Any]] = {
     # Core reads (own crawled store / local embedding model / graph cache).
     "read": dict(READ_ONLY),
+    "province_wage_read": dict(READ_ONLY),
     "read_range": dict(CACHE_FILL),
     "indicator_series_read": dict(CACHE_FILL),  # cold ranges upsert via read_range
     "list_concepts": dict(READ_ONLY),

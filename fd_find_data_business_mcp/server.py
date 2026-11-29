@@ -222,6 +222,46 @@ def read(concept_id: int, entity_type: str, entity_id: int, dates: list[str]) ->
         s.close()
 
 
+# --- Province wage: name-based read over the canonical provincial concepts ---
+@mcp.tool(annotations=annotations_for("province_wage_read"))
+def province_wage_read(region: str, years: list[str],
+                       caliber: str = "urban_unit") -> list[dict]:
+    """Read provincial average wage by region name or 12-digit code.
+
+    ``caliber`` is ``urban_unit`` (城镇单位就业人员平均工资) or
+    ``urban_on_post`` (在岗职工). This is the **province-level** series used by
+    personal-injury calculations; it is NOT the city-level caliber the labour
+    triple-cap statute requires. A year with no observation returns
+    ``status=unavailable`` — never 0 and never interpolated.
+    """
+    from fd_open_data_mcp.fetch.cache import read_cache
+    from fd_open_data_mcp.models import Concept, Entity
+
+    code = f"wage.average.{caliber}"
+    s = _session()
+    try:
+        concept = s.query(Concept).filter_by(code=code, entity_type="province").first()
+        if concept is None:
+            return [{"error": "unknown_caliber", "caliber": caliber,
+                     "valid": ["urban_unit", "urban_on_post"]}]
+        q = s.query(Entity).filter_by(entity_type="province")
+        entity = q.filter(Entity.code == region).first() or q.filter(Entity.name_zh == region).first()
+        if entity is None:
+            return [{"error": "unknown_region", "region": region}]
+        out: list[dict] = []
+        for y in years[:20]:
+            o = read_cache(s, concept.id, "province", entity.id, str(y))
+            if o is not None:
+                out.append({"region": entity.name_zh, "caliber": caliber, "date": str(y),
+                            "value": _coerce(o.value), "unit": o.unit, "brand": "finddata"})
+            else:
+                out.append({"region": entity.name_zh, "caliber": caliber, "date": str(y),
+                            "value": None, "status": "unavailable"})
+        return out
+    finally:
+        s.close()
+
+
 # --- Read range: bulk series, same strip + stale-serve ---------------------
 @mcp.tool(annotations=annotations_for("read_range"))
 def read_range(
