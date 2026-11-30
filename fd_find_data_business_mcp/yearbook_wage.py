@@ -234,7 +234,13 @@ def mine_city_wage(domain_query, province_code: str, year: int) -> dict | None:
         recs = parse_wage_grid(grid, int(year))
         if not recs:
             continue
-        # year-series may resolve to an earlier column than requested; honour it
+        # Plausibility: an annual city wage is >=1000 (and <50M) yuan. A table
+        # whose "平均工资" column is really an index/growth/万元 ratio (e.g. 云南
+        # 各州市县 9.4063) must be refused, not served — refuse over guess.
+        vals = [r for r in recs if 1000 <= r["value"] <= 50_000_000]
+        if len(vals) < max(2, len(recs) // 2):
+            continue
+        recs = vals
         used_year = recs[0].get("year", int(year))
         return {
             "indicator": cand["name"],

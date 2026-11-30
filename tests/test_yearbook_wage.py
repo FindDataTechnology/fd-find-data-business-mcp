@@ -75,3 +75,21 @@ def test_mine_returns_none_without_table():
         return []
 
     assert yw.mine_city_wage(dq, "zz", 2024) is None
+
+
+def test_mine_refuses_implausible_values():
+    # A "平均工资" table whose values are really an index/ratio (e.g. 9.4) must be
+    # refused, not served as 9.4 元.
+    def dq(db, sql, params):
+        if "FROM indicators" in sql:
+            return [{"id": 1, "name": "各市城镇非私营单位就业人员平均工资",
+                     "tbl": 99, "s_non_priv": 1, "s_emp": 1, "s_onpost": 0, "s_industry": 0}]
+        # table_cells: a grid of tiny (implausible) values
+        return [
+            {"r": 0, "c": 0, "v": "4-13 各市..."},
+            {"r": 1, "c": 0, "v": "地  区"}, {"r": 1, "c": 1, "v": "Region"}, {"r": 1, "c": 2, "v": "平均工资"},
+            {"r": 2, "c": 0, "v": "郑州市"}, {"r": 2, "c": 2, "v": "9.4"},
+            {"r": 3, "c": 0, "v": "开封市"}, {"r": 3, "c": 2, "v": "8.1"},
+        ]
+
+    assert yw.mine_city_wage(dq, "zz", 2024) is None
