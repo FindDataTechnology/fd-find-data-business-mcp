@@ -51,7 +51,8 @@
         "yearbook_search_indicators",
         "yearbook_read",
         "yearbook_regions",
-        "province_wage_read"
+        "province_wage_read",
+        "city_wage_read"
       ],
       "notes": "统计年鉴域。法律预设双计算器的基数通道：39709（城镇居民人均可支配收入，31 省 2017-2024）、39711（农村居民人均可支配收入）。省级社平工资已由 fd-cn-wage 落 canonical（31 省 2016–2024，2 口径），用 province_wage_read 按省名/码读取；劳动三倍封顶仍需市级口径，不在此列。"
     },
@@ -142,6 +143,6 @@
   "registry": {
     "entry_path": "/fd-find-data-business-mcp",
     "upstream": "http://<node>:30803/mcp",
-    "expected_tool_count": 35
+    "expected_tool_count": 36
   }
 }

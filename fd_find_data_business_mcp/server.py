@@ -566,6 +566,87 @@ def yearbook_read(
         indicator_id, region, start_year, end_year, limit, offset, province)))
 
 
+@mcp.tool(annotations=annotations_for("city_wage_read"))
+def city_wage_read(province: str, year: int) -> dict:
+    """Read prefecture-city average wage from the structured yearbook store.
+
+    Only INDICATORS whose every region has exactly one numeric value for that
+    year are served (a table with extra index/column rows per region is
+    ambiguous and refused, not guessed). This is the structured path for the
+    labour triple-cap; when no clean city indicator exists for the province, the
+    response says so instead of falling back to province-level or scraping.
+    """
+    from fd_find_data_business_mcp.domain import query as domain_query
+
+    prov = domain_query(
+        "yearbook_catalog",
+        "SELECT code FROM yb_province_dict WHERE lower(code)=lower(:p) "
+        "OR name_zh=:p OR :p = ANY(aliases) LIMIT 1",
+        {"p": province.strip()},
+    )
+    if isinstance(prov, dict) or not prov:
+        return {"status": "unknown_province", "province": province,
+                "hint": "pass a province name or two-letter code"}
+    code = prov[0]["code"]
+
+    cand = domain_query(
+        "yearbook_catalog",
+        """
+        SELECT i.id AS id, i.std_name AS name
+        FROM indicators i
+        JOIN indicator_values iv ON iv.indicator_id = i.id
+        WHERE :code = ANY(i.province_codes)
+          AND iv.data_year = :year
+          AND i.std_name LIKE '%平均工资%'
+          AND (i.std_name LIKE '%各市%' OR i.std_name LIKE '%分市%'
+               OR i.std_name LIKE '%设区市%')
+        GROUP BY i.id, i.std_name
+        HAVING count(*) FILTER (WHERE iv.value_num IS NOT NULL)
+             = count(DISTINCT iv.region)
+        ORDER BY (i.std_name LIKE '%非私营%') DESC,
+                 (i.std_name LIKE '%就业人员%') DESC, i.id DESC
+        LIMIT 1
+        """,
+        {"code": code, "year": int(year)},
+    )
+    if isinstance(cand, dict) or not cand:
+        return {"status": "no_clean_city_wage", "province": province,
+                "province_code": code, "year": int(year),
+                "hint": "the structured store has no unambiguous city-level "
+                        "average wage for this province/year; do not substitute "
+                        "province-level or a raw multi-column table"}
+
+    iid = cand[0]["id"]
+    rows = domain_query(
+        "yearbook_catalog",
+        """
+        SELECT btrim(regexp_replace(iv.region, '\\s+', '', 'g')) AS region,
+               iv.value_num AS value, iv.unit AS unit
+        FROM indicator_values iv
+        WHERE iv.indicator_id = :iid AND iv.data_year = :year
+          AND iv.value_num IS NOT NULL
+        ORDER BY 1
+        """,
+        {"iid": iid, "year": int(year)},
+    )
+    if isinstance(rows, dict) or not rows:
+        return {"status": "no_rows", "province": province, "year": int(year)}
+    out = {
+        "province": province,
+        "province_code": code,
+        "year": int(year),
+        "indicator": cand[0]["name"],
+        "results": [
+            {"region": r["region"], "value": float(r["value"]),
+             "unit": r["unit"] or "元", "brand": "finddata"}
+            for r in rows
+        ],
+    }
+    out["count"] = len(out["results"])
+    out["rows_returned"] = out["count"]
+    return out
+
+
 @mcp.tool(annotations=annotations_for("yearbook_regions"))
 def yearbook_regions(indicator_id: int, limit: int = 500) -> dict:
     """List the available (province, region) pairs of one yearbook indicator.
