@@ -610,6 +610,22 @@ def city_wage_read(province: str, year: int) -> dict:
         {"code": code, "year": int(year)},
     )
     if isinstance(cand, dict) or not cand:
+        # Strict path missed (by-industry / year-series tables have one region
+        # many rows). Fall back to reading the overall per-city figure out of the
+        # table's stored cells — no download, uses the yearbook corpus we already
+        # ingested (covers ~17 provinces, see yearbook_wage.mine_city_wage).
+        from fd_find_data_business_mcp.yearbook_wage import mine_city_wage
+
+        mined = mine_city_wage(domain_query, code, int(year)) if not isinstance(cand, dict) else None
+        if mined:
+            res = [{"region": r["region"], "value": r["value"],
+                    "unit": r["unit"] or "元", "brand": "finddata"}
+                   for r in mined["results"]]
+            return {"province": province, "province_code": code,
+                    "year": mined.get("data_year", int(year)),
+                    "indicator": mined["indicator"], "caliber": mined.get("caliber"),
+                    "results": res, "count": len(res), "rows_returned": len(res),
+                    "source": "yearbook_catalog (table_cells)"}
         return {"status": "no_clean_city_wage", "province": province,
                 "province_code": code, "year": int(year),
                 "hint": "the structured store has no unambiguous city-level "
