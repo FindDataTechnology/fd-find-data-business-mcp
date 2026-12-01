@@ -362,5 +362,73 @@
       "idempotentHint": true,
       "openWorldHint": false
     }
+  },
+  "rules": {
+    "commercial_exemptions": [
+      {
+        "tool": "city_search_variables",
+        "reason": "命中计数写入：scoped 检索每次按 (scope, day) 累加，属本仓自身计数器；对消费者仍是只读检索。"
+      },
+      {
+        "tool": "daas_list_indicators",
+        "reason": "命中计数写入：scoped 检索每次按 (scope, day) 累加，属本仓自身计数器；对消费者仍是只读检索。"
+      },
+      {
+        "tool": "daas_list_rules",
+        "reason": "命中计数写入：scoped 检索每次按 (scope, day) 累加，属本仓自身计数器；对消费者仍是只读检索。"
+      },
+      {
+        "tool": "daas_list_sources",
+        "reason": "命中计数写入：scoped 检索每次按 (scope, day) 累加，属本仓自身计数器；对消费者仍是只读检索。"
+      },
+      {
+        "tool": "daas_search_entities",
+        "reason": "命中计数写入：scoped 检索每次按 (scope, day) 累加，属本仓自身计数器；对消费者仍是只读检索。"
+      },
+      {
+        "tool": "daas_search_functions",
+        "reason": "命中计数写入：scoped 检索每次按 (scope, day) 累加，属本仓自身计数器；对消费者仍是只读检索。"
+      },
+      {
+        "tool": "gta_search_variables",
+        "reason": "命中计数写入：scoped 检索每次按 (scope, day) 累加，属本仓自身计数器；对消费者仍是只读检索。"
+      },
+      {
+        "tool": "guide_cases_search",
+        "reason": "命中计数写入：scoped 检索每次按 (scope, day) 累加，属本仓自身计数器；对消费者仍是只读检索。"
+      },
+      {
+        "tool": "ia35_company_search",
+        "reason": "命中计数写入：scoped 检索每次按 (scope, day) 累加，属本仓自身计数器；对消费者仍是只读检索。"
+      },
+      {
+        "tool": "indicator_series_read",
+        "reason": "命中计数写入：scoped 检索每次按 (scope, day) 累加，属本仓自身计数器；对消费者仍是只读检索。"
+      },
+      {
+        "tool": "law_search",
+        "reason": "命中计数写入：scoped 检索每次按 (scope, day) 累加，属本仓自身计数器；对消费者仍是只读检索。"
+      },
+      {
+        "tool": "legal_docs_search",
+        "reason": "命中计数写入：scoped 检索每次按 (scope, day) 累加，属本仓自身计数器；对消费者仍是只读检索。"
+      },
+      {
+        "tool": "read_range",
+        "reason": "命中计数写入：scoped 检索每次按 (scope, day) 累加，属本仓自身计数器；对消费者仍是只读检索。"
+      },
+      {
+        "tool": "wb_search_indicators",
+        "reason": "命中计数写入：scoped 检索每次按 (scope, day) 累加，属本仓自身计数器；对消费者仍是只读检索。"
+      },
+      {
+        "tool": "wenshu_search",
+        "reason": "命中计数写入：scoped 检索每次按 (scope, day) 累加，属本仓自身计数器；对消费者仍是只读检索。"
+      },
+      {
+        "tool": "yearbook_search_indicators",
+        "reason": "命中计数写入：scoped 检索每次按 (scope, day) 累加，属本仓自身计数器；对消费者仍是只读检索。"
+      }
+    ]
   }
 }
