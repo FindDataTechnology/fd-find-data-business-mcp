@@ -11,7 +11,7 @@ requires-python = ">=3.11"
 license = "MIT"
 authors = [{ name = "FindDataTechnology" }]
 dependencies = [
-    "fd-open-data-protocol>=0.5.3",
+    "fd-open-data-protocol>=0.5.6",
     # [data]: fetch adapters — read_range cold-range fills dispatch through
     # them. [search]: sentence-transformers — ai_search's vector search.
     # The image sits on the fd-open-data-mcp:torch base, which already
