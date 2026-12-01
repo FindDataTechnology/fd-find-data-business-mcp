@@ -78,8 +78,8 @@ def _date_of_year(year: int) -> str:
 def _semantic_router(native_code: str, entity_type: str, entity_id: int,
                      start: str, end: str) -> list[dict]:
     from fd_open_data_mcp.db import get_database
-    from fd_open_data_mcp.fetch.cache import read_cache_range
-    from fd_open_data_mcp.fetch.dispatch import read_range as _read_range
+    from fd_open_data_mcp.core import read_cache_range
+    from fd_open_data_mcp.core import dispatch_read_range as _read_range
     from fd_open_data_mcp.models import Concept
 
     s = get_database().get_session()

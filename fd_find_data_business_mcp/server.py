@@ -198,7 +198,7 @@ def read(concept_id: int, entity_type: str, entity_id: int, dates: list[str]) ->
     MCP result ``_meta`` as ``rows_returned`` (unavailable placeholders not
     counted).
     """
-    from fd_open_data_mcp.fetch.cache import read_cache
+    from fd_open_data_mcp.core import read_cache
 
     # ponytail: cap per upstream read(); a commercial caller paging huge date
     # lists should use read_range, not explode one call.
@@ -234,7 +234,7 @@ def province_wage_read(region: str, years: list[str],
     triple-cap statute requires. A year with no observation returns
     ``status=unavailable`` — never 0 and never interpolated.
     """
-    from fd_open_data_mcp.fetch.cache import read_cache
+    from fd_open_data_mcp.core import read_cache
     from fd_open_data_mcp.models import Concept, Entity
 
     code = f"wage.average.{caliber}"
@@ -276,8 +276,8 @@ def read_range(
     The bare map payload is unchanged; the total observation-row count rides
     the MCP result ``_meta`` as ``rows_returned``.
     """
-    from fd_open_data_mcp.fetch.cache import read_cache_range
-    from fd_open_data_mcp.fetch.dispatch import read_range as _read_range
+    from fd_open_data_mcp.core import read_cache_range
+    from fd_open_data_mcp.core import dispatch_read_range as _read_range
 
     s = _session()
     try:
@@ -381,7 +381,7 @@ def ai_search(
     parallel — they overlap and return duplicate data. FindData-branded; no
     source attribution in results.
     """
-    from fd_open_data_mcp.ai_search import ai_search as _ai_search
+    from fd_open_data_mcp.core import ai_search as _ai_search
 
     return _strip(_ai_search(query, entity_type, limit, include_values, value_date))
 
@@ -398,7 +398,7 @@ def graph_search(
     shortest_path, subgraph, ego_graph, statistics."""
     # Shared singleton engine (same TTL rules as fd-open-data-mcp; the graph
     # is not rebuilt between calls — spec semantic-search delegated retrieval).
-    from fd_open_data_mcp import engines
+    from fd_open_data_mcp.core import engines
 
     gm = engines.get_graph_manager()
     valid = {"bfs", "dfs", "neighbors", "shortest_path", "subgraph", "ego_graph", "statistics"}
