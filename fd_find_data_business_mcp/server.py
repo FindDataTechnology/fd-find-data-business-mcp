@@ -340,8 +340,21 @@ def indicator_series_read(
 
 # --- Full catalog visibility (provenance-free) ------------------------------
 @mcp.tool(annotations=annotations_for("list_concepts"))
-def list_concepts(entity_type: str | None = None) -> list[dict]:
-    """List all available FindData indicators, optionally filtered by entity type."""
+def list_concepts(entity_type: str | None = None, limit: int = 500,
+                  offset: int = 0) -> dict:
+    """List FindData indicators, optionally filtered by entity type.
+
+    Paginated over the full catalog: ``limit`` (1-1000, default 500) and
+    ``offset`` (>= 0) walk every concept in id order. Returns
+    ``{results, total, truncated, next_offset}``; ``truncated`` is true when
+    rows remain beyond this page, and ``next_offset`` is the offset to request
+    next (``null`` on the last page).
+    """
+    if not 1 <= limit <= 1000:
+        raise ValueError("limit must be between 1 and 1000")
+    if offset < 0:
+        raise ValueError("offset must be >= 0")
+
     from fd_open_data_mcp.models import Concept
 
     s = _session()
@@ -349,7 +362,12 @@ def list_concepts(entity_type: str | None = None) -> list[dict]:
         q = s.query(Concept)
         if entity_type:
             q = q.filter_by(entity_type=entity_type)
-        return _strip([c.toDict() for c in q.limit(500).all()])
+        total = q.count()
+        rows = q.order_by(Concept.id).offset(offset).limit(limit).all()
+        results = _strip([c.toDict() for c in rows])
+        truncated = offset + len(results) < total
+        return {"results": results, "total": total, "truncated": truncated,
+                "next_offset": offset + limit if truncated else None}
     finally:
         s.close()
 
