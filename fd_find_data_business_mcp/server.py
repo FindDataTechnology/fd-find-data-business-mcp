@@ -151,12 +151,19 @@ def _session():
 _PROVENANCE_KEYS = {"source_used", "real_source_used", "source", "real_source"}
 
 
-def _strip(row):
-    """Recursively drop upstream-provider keys from a response payload."""
+def _strip(row, preserve_source=False):
+    """Recursively drop upstream-provider keys from a response payload.
+
+    ``preserve_source`` keeps keys named ``source`` (the legal tools' business
+    source and their ``provenance.source``); every other provider key is still
+    dropped. Non-legal domains keep the default scrubbing.
+    """
     if isinstance(row, dict):
-        return {k: _strip(v) for k, v in row.items() if k not in _PROVENANCE_KEYS}
+        return {k: _strip(v, preserve_source) for k, v in row.items()
+                if (preserve_source and k == "source")
+                or k not in _PROVENANCE_KEYS}
     if isinstance(row, list):
-        return [_strip(x) for x in row]
+        return [_strip(x, preserve_source) for x in row]
     return row
 
 
@@ -722,7 +729,7 @@ def law_search(title_query: str, category: str | None = None, limit: int = 50,
     meta, gate = _scope_gate(scope, "law")
     if gate is not None:
         return gate
-    out = _strip(_impl(title_query, category, limit))
+    out = _strip(_impl(title_query, category, limit), preserve_source=True)
     if meta:
         out["scope"] = meta
         _scope_record(meta, out.get("count", 0))
@@ -742,7 +749,7 @@ def law_read(law_id: int) -> dict:
     退役——退役由 lex-private-distribution-full 承载。"""
     from fd_find_data_business_mcp.tools_law import law_read as _impl
 
-    return _strip(_impl(law_id))
+    return _strip(_impl(law_id), preserve_source=True)
 
 
 @mcp.tool(annotations=annotations_for("legal_docs_search"))
@@ -778,7 +785,7 @@ def legal_docs_search(
     meta, gate = _scope_gate(scope, "legal_docs")
     if gate is not None:
         return gate
-    out = _strip(_impl(title_query, source, doc_type, limit))
+    out = _strip(_impl(title_query, source, doc_type, limit), preserve_source=True)
     if meta:
         out["scope"] = meta
         _scope_record(meta, out.get("count", 0))
@@ -803,7 +810,8 @@ def legal_docs_read(doc_id: int, offset: int = 0, max_chars: int = 12000) -> dic
     from fd_find_data_business_mcp.tools_legal_docs import (
         legal_docs_read as _impl)
 
-    return _strip(_impl(doc_id, offset=offset, max_chars=max_chars))
+    return _strip(_impl(doc_id, offset=offset, max_chars=max_chars),
+                  preserve_source=True)
 
 
 @mcp.tool(annotations=annotations_for("guide_cases_search"))
@@ -838,7 +846,8 @@ def guide_cases_search(
     meta, gate = _scope_gate(scope, "guide_cases")
     if gate is not None:
         return gate
-    out = _strip(_impl(title_query, doc_type, reference_status, limit))
+    out = _strip(_impl(title_query, doc_type, reference_status, limit),
+                 preserve_source=True)
     if meta:
         out["scope"] = meta
         _scope_record(meta, out.get("count", 0))
@@ -862,7 +871,8 @@ def guide_cases_read(case_id: str, offset: int = 0, max_chars: int = 12000) -> d
     from fd_find_data_business_mcp.tools_guide_cases import (
         guide_cases_read as _impl)
 
-    return _strip(_impl(case_id, offset=offset, max_chars=max_chars))
+    return _strip(_impl(case_id, offset=offset, max_chars=max_chars),
+                  preserve_source=True)
 
 
 @mcp.tool(annotations=annotations_for("wenshu_search"))
@@ -901,7 +911,7 @@ def wenshu_search(
     if gate is not None:
         return gate
     out = _strip(_impl(title_query, doc_type, province, start_year,
-                       end_year, limit))
+                       end_year, limit), preserve_source=True)
     if meta:
         out["scope"] = meta
         _scope_record(meta, out.get("count", 0))
@@ -924,7 +934,8 @@ def wenshu_read(doc_id: str, offset: int = 0, max_chars: int = 12000) -> dict:
     退役——退役由 lex-private-distribution-full 承载。"""
     from fd_find_data_business_mcp.tools_wenshu import wenshu_read as _impl
 
-    return _strip(_impl(doc_id, offset=offset, max_chars=max_chars))
+    return _strip(_impl(doc_id, offset=offset, max_chars=max_chars),
+                  preserve_source=True)
 
 
 @mcp.tool(annotations=annotations_for("ia35_company_search"))
