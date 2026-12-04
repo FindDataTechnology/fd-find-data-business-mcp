@@ -1,0 +1,32 @@
+# Focused unit tests for the read surfaces. The image job proves the build;
+# this job proves the behavior. Only the light runtime deps are installed
+# (the [data,search] extra's torch base is not needed by these tests), and
+# the live-PG integration classes skip without FDBIZ_DOMAIN_PG_URL.
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install "fastmcp>=4.2.4,<5" "fd-open-data-mcp>=0.5.21" \
+            "fd-open-data-protocol>=0.5.5" sqlalchemy boto3 zstandard pytest
+      - name: Run read-surface tests
+        run: |
+          PYTHONPATH=. pytest tests/test_tools_yearbook.py \
+            tests/test_tools_daas.py tests/test_tools_registry.py -q
