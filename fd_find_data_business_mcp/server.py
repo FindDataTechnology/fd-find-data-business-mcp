@@ -609,7 +609,9 @@ def city_wage_read(province: str, year: int) -> dict:
         "OR name_zh=:p OR :p = ANY(aliases) LIMIT 1",
         {"p": province.strip()},
     )
-    if isinstance(prov, dict) or not prov:
+    if isinstance(prov, dict):
+        return prov
+    if not prov:
         return {"status": "unknown_province", "province": province,
                 "hint": "pass a province name or two-letter code"}
     code = prov[0]["code"]
@@ -634,14 +636,16 @@ def city_wage_read(province: str, year: int) -> dict:
         """,
         {"code": code, "year": int(year)},
     )
-    if isinstance(cand, dict) or not cand:
+    if isinstance(cand, dict):
+        return cand
+    if not cand:
         # Strict path missed (by-industry / year-series tables have one region
         # many rows). Fall back to reading the overall per-city figure out of the
         # table's stored cells — no download, uses the yearbook corpus we already
         # ingested (covers ~17 provinces, see yearbook_wage.mine_city_wage).
         from fd_find_data_business_mcp.yearbook_wage import mine_city_wage
 
-        mined = mine_city_wage(domain_query, code, int(year)) if not isinstance(cand, dict) else None
+        mined = mine_city_wage(domain_query, code, int(year))
         if mined:
             res = [{"region": r["region"], "value": r["value"],
                     "unit": r["unit"] or "元", "brand": "finddata"}
@@ -670,7 +674,9 @@ def city_wage_read(province: str, year: int) -> dict:
         """,
         {"iid": iid, "year": int(year)},
     )
-    if isinstance(rows, dict) or not rows:
+    if isinstance(rows, dict):
+        return rows
+    if not rows:
         return {"status": "no_rows", "province": province, "year": int(year)}
     out = {
         "province": province,
@@ -1063,18 +1069,21 @@ def wb_read(
     start_year: int | None = None,
     end_year: int | None = None,
     limit: int = 600,
+    offset: int = 0,
 ) -> dict:
     """Read a World Bank indicator's annual series for a list of countries.
 
     ``countries`` accepts ISO3 codes (CHN) or Chinese names (中国). Returns
     {results: [{year, country, country_name, value, unit, brand}], count,
-    truncated, rows_returned}; missing country-year cells are absent
+    truncated, next_offset, rows_returned}; missing country-year cells are absent
     (truthful, never fabricated); an unknown indicator or country returns an
-    empty list. ``rows_returned`` = observation rows served (equal to count).
+    empty list. ``offset`` pages through the full set; when truncated,
+    ``next_offset`` is the next page start. ``rows_returned`` = observation
+    rows served (equal to count).
     """
     from fd_find_data_business_mcp.tools_wb import wb_read as _impl
 
-    return _with_rows_returned(_strip(_impl(indicator_code, countries, start_year, end_year, limit)))
+    return _with_rows_returned(_strip(_impl(indicator_code, countries, start_year, end_year, limit, offset)))
 
 
 @mcp.tool(annotations=annotations_for("gta_search_variables"))
@@ -1113,18 +1122,21 @@ def gta_read(
     end_year: int | None = None,
     firm_ids: list[int] | None = None,
     limit: int = 200,
+    offset: int = 0,
 ) -> dict:
     """Read one GTA panel variable's firm-year values.
 
     Returns {results: [{firm_id, firm, year, value, brand}], count,
-    truncated, rows_returned}, ordered by year then firm; an unknown
-    variable returns {"status": "unknown_variable"}; an empty year range is
-    a truthful empty list. Use gta_search_variables first to find variable
-    codes. ``rows_returned`` = observation rows served (equal to count).
+    truncated, next_offset, rows_returned}, ordered by year then firm; an
+    unknown variable returns {"status": "unknown_variable"}; an empty year
+    range is a truthful empty list. ``offset`` pages through the full set;
+    when truncated, ``next_offset`` is the next page start. Use
+    gta_search_variables first to find variable codes. ``rows_returned`` =
+    observation rows served (equal to count).
     """
     from fd_find_data_business_mcp.tools_gta import gta_read as _impl
 
-    return _with_rows_returned(_strip(_impl(variable, start_year, end_year, firm_ids, limit)))
+    return _with_rows_returned(_strip(_impl(variable, start_year, end_year, firm_ids, limit, offset)))
 
 
 @mcp.tool(annotations=annotations_for("city_search_variables"))
@@ -1161,18 +1173,21 @@ def city_read(
     start_year: int | None = None,
     end_year: int | None = None,
     limit: int = 2000,
+    offset: int = 0,
 ) -> dict:
     """Read one city-panel variable's city-year values (297 cities, 2000-2024).
 
     ``city`` accepts a city code or Chinese name. Returns
     {results: [{year, city_code, city_name, value, brand}], count,
-    truncated, rows_returned}; an unknown variable returns
+    truncated, next_offset, rows_returned}; an unknown variable returns
     {"status": "unknown_variable"}; a filter with no data is a truthful
-    empty list. ``rows_returned`` = observation rows served (equal to count).
+    empty list. ``offset`` pages through the full set; when truncated,
+    ``next_offset`` is the next page start. ``rows_returned`` = observation
+    rows served (equal to count).
     """
     from fd_find_data_business_mcp.tools_city import city_read as _impl
 
-    return _with_rows_returned(_strip(_impl(variable, city, start_year, end_year, limit)))
+    return _with_rows_returned(_strip(_impl(variable, city, start_year, end_year, limit, offset)))
 
 
 # --- DAAS supply domain (facet-mcp-foundation-v1) ----------------------------

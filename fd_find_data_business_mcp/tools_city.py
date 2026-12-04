@@ -61,7 +61,7 @@ WHERE p.year BETWEEN :sy AND :ey
   AND p.{col} IS NOT NULL
   {city_clause}
 ORDER BY p.year, p.city_code
-LIMIT :lim
+LIMIT :lim OFFSET :off
 """
 
 
@@ -119,20 +119,28 @@ def city_read(
     start_year: int | None = None,
     end_year: int | None = None,
     limit: int = 2000,
+    offset: int = 0,
 ) -> dict:
     """Read one city-panel variable's city-year values.
 
     ``city`` accepts a city code or Chinese name; a name that resolves to
     no city yields a truthful empty envelope. Returns ``{results, count,
-    truncated}`` with rows ``{year, city_code, city_name, value, brand}``
-    ordered by year then city; an unknown variable returns
-    ``{"status": "unknown_variable"}``; a filter with no data is a truthful
-    empty envelope; a domain failure is passed through unchanged.
+    truncated, next_offset, total}`` with rows ``{year, city_code,
+    city_name, value, brand}`` ordered deterministically by year then city;
+    an unknown variable returns ``{"status": "unknown_variable"}``; a filter
+    with no data is a truthful empty envelope; a domain failure is passed
+    through unchanged. ``offset`` pages through the full set and
+    ``next_offset`` is the next page start when more rows remain, else null.
+    ``total`` is null — not cheaply evaluable without a second query, so
+    callers page until ``truncated`` is false.
     """
     vid = (variable or "").strip().lower()
     if not _VAR_ID_RE.match(vid):
         return {"status": "unknown_variable", "variable": variable}
     limit = _clamp(limit, _READ_LIMIT_MAX)
+    offset = int(offset)
+    if offset < 0:
+        raise ValueError("offset must be >= 0")
 
     known = domain_query(_DB, _VAR_SQL, {"var_id": vid})
     if isinstance(known, dict):
@@ -145,6 +153,7 @@ def city_read(
         "sy": start_year if start_year is not None else -2147483648,
         "ey": end_year if end_year is not None else 2147483647,
         "lim": limit + 1,
+        "off": offset,
     }
     if city is not None:
         # city_code is integer and city_name is text, so the two comparisons
@@ -171,4 +180,6 @@ def city_read(
          "brand": "finddata"}
         for r in rows[:limit]
     ]
-    return {"results": results, "count": len(results), "truncated": truncated}
+    return {"results": results, "count": len(results), "truncated": truncated,
+            "next_offset": offset + len(results) if truncated else None,
+            "total": None}
