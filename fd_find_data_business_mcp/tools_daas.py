@@ -34,6 +34,7 @@ integration test once data exists.
 """
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fd_find_data_business_mcp.domain import query as domain_query
@@ -42,9 +43,15 @@ _DB = "daas"
 
 _BRAND = "finddata"
 
+#: The sync is a periodic full replace (``synced_at`` per row). Beyond this
+#: age the catalog is reported stale rather than silently treated as current.
+_STALE_AFTER = timedelta(hours=48)
+
 #: Provenance / bookkeeping columns that never leave this module, even if a
 #: future SELECT drifts into them. ``config`` may carry portal credentials;
-#: the rest is sync/curation bookkeeping or internal links.
+#: the rest is sync/curation bookkeeping or internal links. ``synced_at`` is
+#: also stripped per-row — freshness is surfaced once per envelope as
+#: ``as_of``/``stale`` instead of leaking the raw bookkeeping column.
 _FORBIDDEN_KEYS = frozenset({
     "config", "category_id", "score",
     "created_at", "updated_at", "synced_at",
@@ -83,6 +90,26 @@ def _clamp(limit: int) -> int:
     return max(1, min(int(limit), _MAX_LIMIT))
 
 
+def _freshness(table: str) -> dict[str, Any]:
+    """Table-level freshness from the sync stamp: ``as_of`` / ``stale`` / status.
+
+    ``table`` is a module-internal constant, never user input. A missing or
+    unreadable stamp is reported as ``unknown`` — never as fresh.
+    """
+    rows = domain_query(_DB, f"SELECT max(synced_at) AS as_of FROM {table}")
+    as_of = rows[0].get("as_of") if (
+        isinstance(rows, list) and rows and isinstance(rows[0], dict)) else None
+    if not isinstance(as_of, datetime):
+        return {"as_of": None, "stale": None, "status": "unknown"}
+    if as_of.tzinfo is None:
+        as_of = as_of.replace(tzinfo=timezone.utc)
+    age_hours = (datetime.now(timezone.utc) - as_of).total_seconds() / 3600
+    stale = age_hours > _STALE_AFTER.total_seconds() / 3600
+    return {"as_of": as_of.isoformat(), "stale": stale,
+            "age_hours": round(age_hours, 1),
+            "status": "stale" if stale else "ok"}
+
+
 def _project(row: dict[str, Any], fields: tuple[str, ...]) -> dict[str, Any]:
     """Whitelist-projection + brand, minus any forbidden provenance key."""
     out = {k: row.get(k) for k in fields}
@@ -91,10 +118,12 @@ def _project(row: dict[str, Any], fields: tuple[str, ...]) -> dict[str, Any]:
 
 
 def _envelope(rows: list[dict[str, Any]], fields: tuple[str, ...],
-              limit: int) -> dict[str, Any]:
+              limit: int, table: str) -> dict[str, Any]:
     truncated = len(rows) > limit
     results = [_project(r, fields) for r in rows[:limit]]
-    return {"results": results, "count": len(results), "truncated": truncated}
+    out = {"results": results, "count": len(results), "truncated": truncated}
+    out.update(_freshness(table))
+    return out
 
 
 def _fail(rows: Any) -> bool:
@@ -132,7 +161,7 @@ def daas_list_sources(
     rows = domain_query(_DB, sql, params)
     if _fail(rows):
         return rows
-    return _envelope(rows, _SOURCE_FIELDS, _clamp(limit))
+    return _envelope(rows, _SOURCE_FIELDS, _clamp(limit), "sources")
 
 
 def daas_search_functions(
@@ -181,7 +210,7 @@ def daas_search_functions(
     rows = domain_query(_DB, sql, params)
     if _fail(rows):
         return rows
-    return _envelope(rows, _FUNCTION_FIELDS, limit)
+    return _envelope(rows, _FUNCTION_FIELDS, limit, "daas_functions")
 
 
 def daas_get_function_detail(function_id: int) -> dict[str, Any]:
@@ -204,7 +233,9 @@ def daas_get_function_detail(function_id: int) -> dict[str, Any]:
         return rows
     if not rows:
         return {"status": "not_found", "brand": _BRAND}
-    return _project(rows[0], _FUNCTION_DETAIL_FIELDS)
+    out = _project(rows[0], _FUNCTION_DETAIL_FIELDS)
+    out.update(_freshness("daas_functions"))
+    return out
 
 
 def daas_list_indicators(
@@ -247,7 +278,7 @@ def daas_list_indicators(
     rows = domain_query(_DB, sql, params)
     if _fail(rows):
         return rows
-    return _envelope(rows, _INDICATOR_FIELDS, _clamp(limit))
+    return _envelope(rows, _INDICATOR_FIELDS, _clamp(limit), "indicator_rules")
 
 
 def daas_get_indicator(indicator_id: int) -> dict[str, Any]:
@@ -270,7 +301,9 @@ def daas_get_indicator(indicator_id: int) -> dict[str, Any]:
         return rows
     if not rows:
         return {"status": "not_found", "brand": _BRAND}
-    return _project(rows[0], _INDICATOR_DETAIL_FIELDS)
+    out = _project(rows[0], _INDICATOR_DETAIL_FIELDS)
+    out.update(_freshness("indicator_rules"))
+    return out
 
 
 def daas_list_rules(
@@ -300,7 +333,7 @@ def daas_list_rules(
     rows = domain_query(_DB, sql, params)
     if _fail(rows):
         return rows
-    return _envelope(rows, _RULE_FIELDS, _clamp(limit))
+    return _envelope(rows, _RULE_FIELDS, _clamp(limit), "rules")
 
 
 def daas_search_entities(
@@ -343,7 +376,7 @@ def daas_search_entities(
     rows = domain_query(_DB, sql, params)
     if _fail(rows):
         return rows
-    return _envelope(rows, _ENTITY_FIELDS, limit)
+    return _envelope(rows, _ENTITY_FIELDS, limit, "entities")
 
 
 def daas_get_entity(entity_id: int) -> dict[str, Any]:
@@ -368,4 +401,6 @@ def daas_get_entity(entity_id: int) -> dict[str, Any]:
         return rows
     if not rows:
         return {"status": "not_found", "brand": _BRAND}
-    return _project(rows[0], _ENTITY_FIELDS)
+    out = _project(rows[0], _ENTITY_FIELDS)
+    out.update(_freshness("entities"))
+    return out
