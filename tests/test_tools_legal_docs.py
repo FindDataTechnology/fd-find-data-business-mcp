@@ -18,7 +18,7 @@ _VALID_SOURCES = [
 
 _SEARCH_ROW_KEYS = {
     "id", "title", "source", "source_label_zh", "doc_type", "status",
-    "authority", "language", "published_at", "effective_at",
+    "lifecycle_status", "authority", "language", "published_at", "effective_at",
     "has_content", "brand",
 }
 
@@ -100,6 +100,18 @@ class TestLegalDocsSearchUnit:
         assert prov["source"] == "law_db.legal_documents"
         # as_of 是完整 ISO（不截日期）——与 lex 侧 tools_corpus 同口径。
         assert prov["as_of"] == "2026-09-08 00:00:00"
+
+    def test_lifecycle_status_is_closed_and_never_defaults_effective(self, monkeypatch):
+        rows = [
+            _search_row("条例甲", id=1, status="失效"),
+            _search_row("条例乙", id=2, status="repealed"),
+            _search_row("条例丙", id=3, status=None),
+            _search_row("条例丁", id=4, status="现行有效"),
+        ]
+        monkeypatch.setattr(tld, "query", _fake_query(rows))
+        out = tld.legal_docs_search("条例")
+        by_id = {r["id"]: r["lifecycle_status"] for r in out["results"]}
+        assert by_id == {1: "repealed", 2: "repealed", 3: "unknown", 4: "effective"}
 
     def test_rows_branded_and_provenance_free(self, monkeypatch):
         rows = [_search_row("管理条例甲", id=9), _search_row("管理条例乙", id=10)]
@@ -250,6 +262,15 @@ class TestLegalDocsReadUnit:
         assert out["brand"] == "finddata"
         assert not (_FORBIDDEN & set(out))
         assert "note" not in out
+
+    def test_read_reports_lifecycle_and_repeal_date(self, monkeypatch):
+        monkeypatch.setattr(tld, "query", _fake_query([
+            _read_row(has_body=False, status="已废止",
+                      metadata={"repealed_at": "2020-12-31"}),
+        ]))
+        out = tld.legal_docs_read(1)
+        assert out["lifecycle_status"] == "repealed"
+        assert out["metadata"]["repealed_at"] == "2020-12-31"
 
     def test_read_without_content_no_content_key(self, monkeypatch):
         monkeypatch.setattr(tld, "query", _fake_query([_read_row(has_body=False)]))

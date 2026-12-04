@@ -103,6 +103,7 @@ def _rank(title: str | None, needle: str) -> int:
 def _result(row: dict[str, Any]) -> dict[str, Any]:
     """Project one search hit onto the public metadata whitelist."""
     out = {k: row.get(k) for k in _SEARCH_FIELDS}
+    out["lifecycle_status"] = _lifecycle_status(row.get("status"))
     out["source_label_zh"] = _SOURCE_LABELS_ZH.get(row.get("source") or "")
     out["has_content"] = bool(row.get("has_content"))
     out["brand"] = _BRAND
@@ -116,6 +117,27 @@ def _strip_object_keys(metadata: Any) -> Any:
     if isinstance(metadata, dict):
         return {k: v for k, v in metadata.items() if k != "object_keys"}
     return metadata
+
+
+def _lifecycle_status(raw: Any) -> str:
+    """Normalise the stored status column to the closed lifecycle vocabulary.
+
+    Newly crawled rows already hold effective/repealed/pending/unknown; older
+    rows still carry source text, so translate it here rather than asserting
+    an unrecognised value is effective.
+    """
+    text = "" if raw is None else str(raw).strip()
+    if not text:
+        return "unknown"
+    if text in ("effective", "repealed", "pending", "unknown"):
+        return text
+    if any(k in text for k in ("废止", "失效", "撤销", "停止执行", "停止适用", "不再适用")):
+        return "repealed"
+    if any(k in text for k in ("尚未生效", "待生效", "未生效", "未施行")):
+        return "pending"
+    if any(k in text for k in ("有效", "现行", "施行", "生效")):
+        return "effective"
+    return "unknown"
 
 
 def legal_docs_search(
@@ -226,6 +248,7 @@ def legal_docs_read(
         return {"status": "not_found", "brand": _BRAND}
     row = rows[0]
     out: dict[str, Any] = {k: row.get(k) for k in _READ_FIELDS}
+    out["lifecycle_status"] = _lifecycle_status(row.get("status"))
     out["source_label_zh"] = _SOURCE_LABELS_ZH.get(row.get("source") or "")
     out["metadata"] = _strip_object_keys(out.get("metadata"))
     out["content_available"] = bool(row.get("content_available"))
