@@ -104,6 +104,10 @@ def _freshness(table: str) -> dict[str, Any]:
     if as_of.tzinfo is None:
         as_of = as_of.replace(tzinfo=timezone.utc)
     age_hours = (datetime.now(timezone.utc) - as_of).total_seconds() / 3600
+    if age_hours < 0:
+        # A future stamp means the clock/stamp cannot be trusted as "fresh".
+        return {"as_of": as_of.isoformat(), "stale": None,
+                "age_hours": round(age_hours, 1), "status": "unknown"}
     stale = age_hours > _STALE_AFTER.total_seconds() / 3600
     return {"as_of": as_of.isoformat(), "stale": stale,
             "age_hours": round(age_hours, 1),
@@ -178,12 +182,14 @@ def daas_search_functions(
     name, label, description, category, output_type, frequency, brand}],
     count, truncated}`` — the ``parameters`` caliber rides only with
     daas_get_function_detail, never in search rows. A blank keyword yields
-    a truthful empty envelope without querying; a domain failure passes
-    through unchanged.
+    a truthful empty envelope (with the freshness keys, no catalog query);
+    a domain failure passes through unchanged.
     """
     q = (keyword or "").strip()
     if not q:
-        return {"results": [], "count": 0, "truncated": False}
+        # Empty search still carries the same freshness envelope as a hit
+        # (no catalog query, but callers can always read as_of/stale/status).
+        return _envelope([], _FUNCTION_FIELDS, _clamp(limit), "daas_functions")
     limit = _clamp(limit)
     esc = _escape_like(q)
     params: dict[str, Any] = {
@@ -351,11 +357,12 @@ def daas_search_entities(
     returns ``{results: [{id, entity_type, code, name, ticker, exchange,
     country_code, description, brand}], count, truncated}``;
     ``entity_type`` filters exactly (stock / country); a blank keyword
-    yields a truthful empty envelope without querying.
+    yields a truthful empty envelope (with the freshness keys, no catalog
+    query).
     """
     q = (keyword or "").strip()
     if not q:
-        return {"results": [], "count": 0, "truncated": False}
+        return _envelope([], _ENTITY_FIELDS, _clamp(limit), "entities")
     limit = _clamp(limit)
     esc = _escape_like(q)
     params: dict[str, Any] = {

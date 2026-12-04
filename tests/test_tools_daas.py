@@ -286,13 +286,19 @@ class TestWhitelistAndBoundary:
         row = out["results"][0]
         assert row["source_id"] == 25 and "source" not in row
 
-    def test_blank_keyword_short_circuits_without_query(self, fake_daas):
-        fake = fake_daas["install"]([])
+    def test_blank_keyword_skips_catalog_query_but_keeps_freshness(self, fake_daas):
+        future = datetime.now(timezone.utc) + timedelta(hours=2)
+        fake = fake_daas["install"]([[{"as_of": future}]])
         for out in (biz.daas_search_functions("   ", None, None, 10),
                     biz.daas_search_entities("", None, 10)):
-            assert out == {"results": [], "count": 0, "truncated": False,
-                           "rows_returned": 0}
-        assert fake.calls == []
+            assert out["results"] == [] and out["count"] == 0
+            assert out["truncated"] is False and out["rows_returned"] == 0
+            # same envelope contract as a hit: freshness is always readable
+            assert out["as_of"] == future.isoformat()
+            assert out["stale"] is None and out["status"] == "unknown"
+        # only the freshness max query ran — neither catalog search did
+        assert len(fake.calls) == 2
+        assert all(c[1].startswith("SELECT max(synced_at)") for c in fake.calls)
 
     def test_limit_clamped_to_max(self, fake_daas):
         fake = fake_daas["install"]([])
@@ -353,6 +359,14 @@ class TestFreshness:
         out = biz.daas_list_sources(None, None, 10)
         assert out["as_of"] is None and out["stale"] is None
         assert out["status"] == "unknown"
+
+    def test_future_stamp_is_unknown_not_healthy(self, fake_daas):
+        # A future sync stamp cannot be trusted as fresh (clock/stamp skew).
+        as_of = datetime.now(timezone.utc) + timedelta(hours=2)
+        fake_daas["install"]([[SOURCE_ROW], [{"as_of": as_of}]])
+        out = biz.daas_list_sources(None, None, 10)
+        assert out["stale"] is None and out["status"] == "unknown"
+        assert out["age_hours"] < 0
 
     def test_detail_reads_carry_freshness(self, fake_daas):
         as_of = datetime.now(timezone.utc) - timedelta(days=59)
