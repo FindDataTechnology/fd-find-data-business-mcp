@@ -40,20 +40,53 @@ ORDER BY (lower(ind.std_name) = lower(:q)) DESC,
 LIMIT :lim
 """
 
-# DISTINCT ON requires ORDER BY to start with (region, data_year); the outer
-# query re-sorts by (data_year, region) so pagination is deterministic and
-# year-major for consumers.
+# DISTINCT ON must include the province: province-level rows carry an empty
+# region column and the province in dims.admin_region, so keying on
+# (region, data_year) alone collapses all 31 provinces into one row per year.
+# province_key is only derived for empty-region rows (non-empty region rows
+# keep region/year dedup); the outer query re-sorts by
+# (data_year, province_key, region) so pagination is deterministic.
 _READ_SELECT = """
-SELECT data_year, region, value_num, value, unit
+SELECT data_year, region, province, province_code, value_num, value, unit
 FROM (
-    SELECT DISTINCT ON (iv.region, iv.data_year)
-           iv.data_year, iv.region, iv.value_num, iv.value, iv.unit
-    FROM indicator_values iv
-    WHERE {conds}
-    ORDER BY iv.region, iv.data_year, iv.edition_year DESC NULLS LAST,
-             (iv.value_num IS NULL), iv.id
+    SELECT DISTINCT ON (src.province_key, src.region, src.data_year)
+           src.data_year, src.region, src.province_key, src.province,
+           src.province_code, src.value_num, src.value, src.unit
+    FROM (
+        SELECT iv.data_year, iv.region, iv.value_num, iv.value, iv.unit,
+               iv.edition_year, iv.id,
+               CASE WHEN NULLIF(btrim(iv.region), '') IS NULL
+                    THEN COALESCE(NULLIF(btrim(iv.dims->>'admin_region'), ''),
+                                  d.name_zh, '')
+                    ELSE '' END AS province_key,
+               CASE WHEN NULLIF(btrim(iv.region), '') IS NULL
+                    THEN COALESCE(dp.name_zh,
+                                  NULLIF(btrim(iv.dims->>'admin_region'), ''),
+                                  d.name_zh)
+                    ELSE NULL END AS province,
+               CASE WHEN NULLIF(btrim(iv.region), '') IS NULL
+                    THEN COALESCE(dp.code, m.province_code)
+                    ELSE NULL END AS province_code
+        FROM indicator_values iv
+        LEFT JOIN LATERAL (
+            SELECT pd.code, pd.name_zh
+            FROM yb_province_dict pd
+            WHERE NULLIF(btrim(iv.dims->>'admin_region'), '') IS NOT NULL
+              AND (pd.name_zh = btrim(iv.dims->>'admin_region')
+                   OR btrim(iv.dims->>'admin_region') = ANY(pd.aliases))
+            LIMIT 1
+        ) dp ON true
+        LEFT JOIN yb_indicator_region_province m
+               ON m.indicator_id = iv.indicator_id
+              AND m.region IS NOT DISTINCT FROM iv.region
+        LEFT JOIN yb_province_dict d ON d.code = m.province_code
+        WHERE {conds}
+    ) src
+    ORDER BY src.province_key, src.region, src.data_year,
+             src.edition_year DESC NULLS LAST,
+             (src.value_num IS NULL), src.id
 ) latest
-ORDER BY data_year, region COLLATE "C"
+ORDER BY data_year, province_key COLLATE "C", region COLLATE "C"
 LIMIT :lim OFFSET :off
 """
 
@@ -198,8 +231,13 @@ def yearbook_read(
 ) -> dict:
     """Read the value series of one yearbook indicator.
 
-    Serves one row per (region, data_year) — the latest ``edition_year``
-    only, chosen in SQL with DISTINCT ON. Within the same edition a row
+    Serves one row per (province, region, data_year) — the latest
+    ``edition_year`` only, chosen in SQL with DISTINCT ON. Province-level
+    rows carry an empty region column and the province in
+    ``dims.admin_region`` (or the materialized map); the dedup key includes
+    that province so a cross-section of 31 provinces is not collapsed into
+    one row per year, and such rows carry the resolved ``province`` /
+    ``province_code``. Within the same edition a row
     with a numeric value outranks text siblings (English annotations and
     header residue are ingested from parallel columns); a text row is
     served only when no numeric sibling exists for that cell.
@@ -221,7 +259,7 @@ def yearbook_read(
     do not hold. It is combinable with ``region`` and the year range, and
     never relaxes the ``region`` guard above.
 
-    Rows are ordered deterministically by ``(data_year, region)``. ``offset``
+    Rows are ordered deterministically by ``(data_year, province, region)``. ``offset``
     pages through the full result set; when more rows remain the response
     carries ``truncated: true`` and ``next_offset``. Returns
     ``{results, count, truncated, next_offset}``; no rows is a truthful
@@ -229,7 +267,7 @@ def yearbook_read(
     """
     limit = _clamp(limit, _READ_LIMIT_MAX)
     offset = max(0, int(offset or 0))
-    conds = ["indicator_id = :iid"]
+    conds = ["iv.indicator_id = :iid"]
     params: dict[str, Any] = {"iid": indicator_id, "lim": limit + 1, "off": offset}
     if region is not None:
         # Match the region column directly; fall back to the dimension only
@@ -260,7 +298,7 @@ def yearbook_read(
             params["prov_names"] = resolved["names"]
             params["prov_code"] = resolved["code"]
     if start_year is not None or end_year is not None:
-        conds.append("data_year BETWEEN :sy AND :ey")
+        conds.append("iv.data_year BETWEEN :sy AND :ey")
         params["sy"] = start_year if start_year is not None else -2147483648
         params["ey"] = end_year if end_year is not None else 2147483647
     rows = domain_query(_DB, _READ_SELECT.format(conds=" AND ".join(conds)), params)
@@ -270,9 +308,17 @@ def yearbook_read(
     results = []
     for r in rows[:limit]:
         value = r["value_num"] if r["value_num"] is not None else r["value"]
-        results.append({"year": r["data_year"], "region": r["region"],
-                        "value": _num(value), "unit": r["unit"], "brand": "finddata"})
-    results.sort(key=lambda row: (row["year"], (row["region"] or "").encode("utf-8")))
+        row = {"year": r["data_year"], "region": r["region"],
+               "value": _num(value), "unit": r["unit"], "brand": "finddata"}
+        # Province-level rows carry an empty region column; surface the
+        # province so the 31 cross-section rows stay distinguishable.
+        if r.get("province") is not None:
+            row["province"] = r["province"]
+            row["province_code"] = r.get("province_code")
+        results.append(row)
+    results.sort(key=lambda row: (
+        row["year"], (row.get("province") or "").encode("utf-8"),
+        (row["region"] or "").encode("utf-8")))
     return {
         "results": results,
         "count": len(results),

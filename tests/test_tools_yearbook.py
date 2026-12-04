@@ -58,6 +58,13 @@ def _val_row(year, region="全国", value_num=Decimal("1.5"), value="1.5", unit=
             "value": value, "unit": unit}
 
 
+def _prov_row(year, province, province_code, value_num=Decimal("1.5")):
+    """A province-level row: empty region column, province in the dims."""
+    return {"data_year": year, "region": None, "value_num": value_num,
+            "value": str(value_num), "unit": "亿元",
+            "province": province, "province_code": province_code}
+
+
 # --- Unit: yearbook_search_indicators ----------------------------------------
 
 class TestSearchUnit:
@@ -225,12 +232,12 @@ class TestReadUnit:
         ty.yearbook_read(7, region="浙江省", start_year=2000, end_year=2020)
         dbname, sql, params = fake.calls[0]
         assert dbname == "yearbook_catalog"
-        assert "DISTINCT ON (iv.region, iv.data_year)" in sql
-        assert "iv.edition_year DESC NULLS LAST" in sql
-        assert "indicator_id = :iid" in sql
+        assert "DISTINCT ON (src.province_key, src.region, src.data_year)" in sql
+        assert "src.edition_year DESC NULLS LAST" in sql
+        assert "iv.indicator_id = :iid" in sql
         assert "(iv.region = :region OR ((iv.region IS NULL OR btrim(iv.region) = '')" in sql
         assert "iv.dims->>'admin_region' = :region))" in sql
-        assert "data_year BETWEEN :sy AND :ey" in sql
+        assert "iv.data_year BETWEEN :sy AND :ey" in sql
         assert "table_id" not in sql and "table_cells" not in sql
         assert params == {"iid": 7, "region": "浙江省", "sy": 2000, "ey": 2020,
                           "lim": 201, "off": 0}
@@ -240,9 +247,9 @@ class TestReadUnit:
         monkeypatch.setattr(ty, "domain_query", fake)
         ty.yearbook_read(7)
         sql = fake.calls[0][1]
-        i_edition = sql.index("edition_year DESC NULLS LAST")
-        i_numeric = sql.index("(iv.value_num IS NULL)")
-        i_id = sql.index(", iv.id", i_numeric)
+        i_edition = sql.index("src.edition_year DESC NULLS LAST")
+        i_numeric = sql.index("(src.value_num IS NULL)")
+        i_id = sql.index(", src.id", i_numeric)
         assert i_edition < i_numeric < i_id  # numeric rows win ties, id breaks the rest
 
     def test_no_region_argument_means_no_region_filter(self, monkeypatch):
@@ -250,7 +257,9 @@ class TestReadUnit:
         monkeypatch.setattr(ty, "domain_query", fake)
         ty.yearbook_read(7)  # no region filter at all
         sql = fake.calls[0][1]
-        assert "admin_region" not in sql
+        # dims.admin_region still appears (the dedup key derives the province
+        # for empty-region rows), but no region predicate / param is applied.
+        assert "iv.region = :region" not in sql
         assert "region" not in fake.calls[0][2]
 
     def test_open_ended_year_bounds(self, monkeypatch):
@@ -350,6 +359,48 @@ class TestReadUnit:
         r = ty.yearbook_read(1)
         assert [(x["year"], x["region"]) for x in r["results"]] == [
             (2019, "C县"), (2020, "A县"), (2020, "B县")]
+
+    def test_province_cross_section_rows_stay_distinct(self, monkeypatch):
+        # Negative for the collapse bug: same indicator/year, region empty,
+        # two provinces in dims. The old DISTINCT ON (region, data_year)
+        # collapsed these to one row per year (and emitted no province at all).
+        rows = [_prov_row(2023, "山西", "sx", Decimal("25698.18")),
+                _prov_row(2023, "广东", "gd", Decimal("135673.2"))]
+        fake = FakeDomain(rows)
+        monkeypatch.setattr(ty, "domain_query", fake)
+        r = ty.yearbook_read(12209)
+        assert "DISTINCT ON (src.province_key, src.region, src.data_year)" \
+            in fake.calls[0][1]
+        assert r["count"] == 2, r
+        assert {(x["province"], x["region"]) for x in r["results"]} == {
+            ("山西", None), ("广东", None)}
+
+    def test_province_filter_reports_only_that_province(self, monkeypatch):
+        # The SQL predicate narrows to the requested province; the served
+        # rows all carry the one province.
+        fake = FakeDomain([_prov_row(2023, "山西", "sx")])
+        monkeypatch.setattr(ty, "domain_query", fake)
+        monkeypatch.setattr(ty, "_resolve_province",
+                            lambda t: ({"code": "sx", "names": ["山西", "山西省"]}, None))
+        r = ty.yearbook_read(12209, province="山西")
+        assert fake.calls[0][2]["prov_code"] == "sx"
+        assert {x.get("province") for x in r["results"]} == {"山西"}
+
+    def test_province_pagination_is_stable(self, monkeypatch):
+        # DB order is (year, province_key, region): region rows first, then
+        # province rows by province name.
+        all_rows = [_val_row(2023, region="A县"),
+                    _prov_row(2023, "广东", "gd"),
+                    _prov_row(2023, "山西", "sx")]
+        monkeypatch.setattr(ty, "domain_query", FakeDomain(all_rows))
+        first = ty.yearbook_read(12209, limit=2)
+        page1 = first["results"]
+        # the DB applies OFFSET; emulate it by feeding the tail on the 2nd call
+        monkeypatch.setattr(ty, "domain_query", FakeDomain(all_rows[2:]))
+        second = ty.yearbook_read(12209, limit=2, offset=2)
+        combined = page1 + second["results"]
+        assert [(x["year"], x["region"], x.get("province")) for x in combined] == [
+            (2023, "A县", None), (2023, None, "广东"), (2023, None, "山西")]
 
     def test_domain_unavailable_passes_through_unchanged(self, monkeypatch):
         fail = {"status": "domain_unavailable", "detail": "TimeoutError"}
@@ -516,6 +567,16 @@ class TestReadIntegration:
         vals = {row["year"]: row["value"] for row in r["results"]}
         assert vals[2023] == pytest.approx(135673.2)
         assert vals[2024] == pytest.approx(141633.8)
+
+    def test_province_cross_section_not_collapsed_by_dedup(self):
+        # Real regression (2026-12-04): indicator 12209 / 2023 has 31
+        # province-level rows (empty region, province in dims). The old
+        # DISTINCT ON (region, data_year) served exactly one of them.
+        r = ty.yearbook_read(12209, start_year=2023, end_year=2023, limit=1000)
+        provs = {row["province"] for row in r["results"] if row.get("province")}
+        assert len(provs) == 31, sorted(provs)
+        assert all(row["region"] is None
+                   for row in r["results"] if row.get("province"))
 
     def test_conflicting_column_region_not_overridden_by_dimension(self):
         # Cross-region comparison tables keep ANOTHER region in the column
