@@ -208,10 +208,15 @@ def read(concept_id: int, entity_type: str, entity_id: int, dates: list[str]) ->
     from fd_open_data_mcp.core import read_cache
 
     # ponytail: cap per upstream read(); a commercial caller paging huge date
-    # lists should use read_range, not explode one call.
+    # lists should use read_range, not explode one call. Refuse rather than
+    # truncate — a silently shortened list is indistinguishable from missing
+    # data to the caller.
     MAX_DATES = 366
     if len(dates) > MAX_DATES:
-        dates = dates[:MAX_DATES]
+        raise ValueError(
+            f"dates: requested {len(dates)} exceeds per-call limit "
+            f"{MAX_DATES}; refused rather than truncated — split into "
+            "batches or use read_range")
 
     s = _session()
     try:
@@ -244,6 +249,15 @@ def province_wage_read(region: str, years: list[str],
     from fd_open_data_mcp.core import read_cache
     from fd_open_data_mcp.models import Concept, Entity
 
+    # Refuse rather than silently drop years: the caller cannot tell a
+    # truncated request from years the source never collected.
+    MAX_YEARS = 20
+    if len(years) > MAX_YEARS:
+        raise ValueError(
+            f"years: requested {len(years)} exceeds per-call limit "
+            f"{MAX_YEARS}; refused rather than truncated — split into "
+            "batches")
+
     code = f"wage.average.{caliber}"
     s = _session()
     try:
@@ -256,7 +270,7 @@ def province_wage_read(region: str, years: list[str],
         if entity is None:
             return [{"error": "unknown_region", "region": region}]
         out: list[dict] = []
-        for y in years[:20]:
+        for y in years:
             o = read_cache(s, concept.id, "province", entity.id, str(y))
             if o is not None:
                 out.append({"region": entity.name_zh, "caliber": caliber, "date": str(y),
@@ -274,21 +288,27 @@ def province_wage_read(region: str, years: list[str],
 def read_range(
     concept_ids: list[int], entity_type: str, entity_id: int,
     start: str, end: str,
-) -> dict[int, list[dict]]:
+) -> dict:
     """Bulk-read one or more indicators for an entity over ``[start, end]``.
 
     Cached rows (fresh or stale) are served; a cold range (no rows) is fetched
     synchronously and recorded. Returns ``{concept_id: [{date, value, unit,
     brand: "finddata"}, ...]}``; concepts with no data get an empty list.
+    A cold range whose sources all failed also carries
+    ``degraded: {concept_id: {degraded, reason, sources_failed}}`` so an
+    unreachable source is distinguishable from a truthful empty range; a
+    reachable-but-empty range lands in ``empty: {concept_id: "no_observation"}``.
     The bare map payload is unchanged; the total observation-row count rides
     the MCP result ``_meta`` as ``rows_returned``.
     """
     from fd_open_data_mcp.core import read_cache_range
-    from fd_open_data_mcp.core import dispatch_read_range as _read_range
+    from fd_open_data_mcp.fetch.dispatch import read_range_with_coverage as _read_range
 
     s = _session()
     try:
-        out: dict[int, list[dict]] = {}
+        out: dict = {}
+        degraded: dict[int, dict] = {}
+        empty: dict[int, str] = {}
         for cid in concept_ids:
             cached = read_cache_range(s, cid, entity_type, entity_id, start, end)
             if cached:
@@ -297,14 +317,24 @@ def read_range(
                      "brand": "finddata"}
                     for r in cached
                 ]
-            else:
-                # Cold range → one ranked range fetch, bulk-write, return.
-                fetched = _read_range(s, [cid], entity_type, entity_id, start, end)
-                out[cid] = [
-                    {"date": r["date"], "value": _coerce(r["value"]), "unit": r["unit"],
-                     "brand": "finddata"}
-                    for r in fetched.get(cid, [])
-                ]
+                continue
+            # Cold range → one ranked range fetch that also declares coverage
+            # and degradation, so "source failed" never looks like "no data".
+            info = _read_range(s, [cid], entity_type, entity_id, start, end).get(cid)
+            rows = info["values"] if info else []
+            out[cid] = [
+                {"date": r["date"], "value": _coerce(r["value"]), "unit": r["unit"],
+                 "brand": "finddata"}
+                for r in rows
+            ]
+            if info and info["degraded"]["degraded"]:
+                degraded[cid] = info["degraded"]
+            elif not rows:
+                empty[cid] = "no_observation"
+        if degraded:
+            out["degraded"] = degraded
+        if empty:
+            out["empty"] = empty
         return out
     finally:
         s.close()
@@ -324,7 +354,8 @@ def indicator_series_read(
     (annual, entity_type=country, entity_id=ISO3 or Chinese name),
     ``china_city_panel:<v###>`` (annual, entity_type=city, entity_id=city name or code),
     ``gta_panel:<code>`` (annual, entity_type=firm, entity_id=6-digit stock code or short).
-    start/end are ``YYYY`` or ``YYYY-MM-DD``; bounds are inclusive. Returns
+    start/end are ``YYYY`` or ``YYYY-MM-DD``; bounds are inclusive and may be
+    omitted (omitted = unbounded). Returns
     ``{results: [{indicator_id, date, value, unit, brand}], errors: [{indicator_id,
     error}], rows_returned}`` — rows and per-identity rejections are batch-isolated:
     one bad identity never interrupts the others. An empty ``results`` for a valid
@@ -337,11 +368,26 @@ def indicator_series_read(
 
     results: list[dict] = []
     errors: list[dict] = []
+    if start and end and start > end:
+        return {
+            "results": [],
+            "errors": [{"indicator_id": iid,
+                        "error": f"start {start!r} > end {end!r}"}
+                       for iid in indicator_ids],
+            "rows_returned": 0,
+        }
+    # An omitted bound means "no bound": the stores take real strings, so
+    # normalize here instead of passing None into a date comparison.
+    start = start or "0000-01-01"
+    end = end or "9999-12-31"
     for iid in indicator_ids:
         try:
             results.extend(_strip(read_series(iid, entity_type, entity_id, start, end)))
         except SeriesRouteError as exc:
             errors.append({"indicator_id": iid, "error": str(exc)})
+        except Exception as exc:  # batch isolation: one bad identity cannot kill the rest
+            errors.append({"indicator_id": iid,
+                           "error": f"{type(exc).__name__}: {exc}"})
     return {"results": results, "errors": errors, "rows_returned": len(results)}
 
 
