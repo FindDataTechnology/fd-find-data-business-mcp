@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "fd-find-data-business-mcp"
 dynamic = ["version"]
-description = "Commercial, login-gated MCP server serving FindData's own crawled data — zero upstream-provider exposure."
+description = "Internal data adapters for FindData's unified MCP surface — yearbook, WB, GTA, city panel, legal, firms, DAAS catalog. No MCP server."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
@@ -13,18 +13,15 @@ authors = [{ name = "FindDataTechnology" }]
 dependencies = [
     "fd-open-data-protocol>=0.5.5",
     # [data]: fetch adapters — read_range cold-range fills dispatch through
-    # them. [search]: sentence-transformers — ai_search's vector search.
-    # The image sits on the fd-open-data-mcp:torch base, which already
+    # them. The image sits on the fd-open-data-mcp:torch base, which already
     # provides the torch CPU build and the baked embedding model.
     # Floor: 0.5.21 is the first release whose schema gate resolves the
     # revision chain from an installed package (this image has no source
     # checkout); 0.5.20 and older resolve the alembic library's own directory
     # instead and fail every core tool at startup. Failing the build on a
     # stale version beats shipping that image.
-    "fd-open-data-mcp[data,search]>=0.5.21",
-    "fastmcp>=4.2.4,<5",
+    "fd-open-data-mcp[data]>=0.5.21",
     "click",
-    "uvicorn",
     # graph_search 委托 fd_open_data_mcp.graph.manager（顶层 import networkx）。
     # 显式声明：不依赖 fd-open-data-mcp 是否恰好把 networkx 带进来——实测
     # fd-open-data-mcp:main base 镜像未装，[data,search] 也不含，导致 graph_search
