@@ -932,6 +932,7 @@ def wenshu_search(
     title_query: str,
     doc_type: str | None = None,
     province: str | None = None,
+    cause: str | None = None,
     start_year: int | None = None,
     end_year: int | None = None,
     limit: int = 50,
@@ -943,8 +944,9 @@ def wenshu_search(
     suspended and the corpus has known historical gaps (including 2011–2023);
     it is not the full national corpus. Ultra-broad single-character queries
     may exceed the query budget — add a year/province/doc_type filter or a
-    selective term. Filters match decoded text (document type, province) and
-    a closed judgment-year range. Returns {results: [{doc_id, case_no,
+    selective term. Filters match decoded text (document type, province),
+    decoded 案由 (cause; unknown values return an invalid_filter body with
+    accepted causes) and a closed judgment-year range. Returns {results: [{doc_id, case_no,
     title, court, cause, province, city, case_type, doc_type, procedure,
     court_level, judgment_year, judgment_result, publish_date, has_body,
     brand}], count, truncated}; dictionary reference keys never appear.
@@ -962,7 +964,7 @@ def wenshu_search(
     meta, gate = _scope_gate(scope, "wenshu")
     if gate is not None:
         return gate
-    out = _strip(_impl(title_query, doc_type, province, start_year,
+    out = _strip(_impl(title_query, doc_type, province, cause, start_year,
                        end_year, limit), preserve_source=True)
     if meta:
         out["scope"] = meta

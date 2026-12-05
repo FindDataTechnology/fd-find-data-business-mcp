@@ -58,6 +58,10 @@ _FORBIDDEN_KEYS = frozenset({
 # 上限的唯一真源在 limits.py（mcp-result-contract）
 _MAX_LIMIT = limits.MAX_LIST_ITEMS
 
+#: 非法案由拒绝时回给调用方的可用案由样本条数；总数另带 ``valid_causes_total``，
+#: 不把上万行字典整包返回（与 lex 侧 ``tools_case`` 同量级）。
+_CAUSE_VALID_SAMPLE = 20
+
 #: Whitelist: search hits carry only these row fields — decoded dictionary
 #: text, never the raw refs, never the block coordinates.
 _SEARCH_FIELDS = (
@@ -122,7 +126,8 @@ def _result(row: dict[str, Any]) -> dict[str, Any]:
 
 def wenshu_search(
     title_query: str, doc_type: str | None = None,
-    province: str | None = None, start_year: int | None = None,
+    province: str | None = None, cause: str | None = None,
+    start_year: int | None = None,
     end_year: int | None = None, limit: int = 50,
 ) -> dict[str, Any]:
     """Search judgment titles, ranked exact > prefix > contains.
@@ -131,6 +136,9 @@ def wenshu_search(
     so "（2024）京01民初1号"-style queries work without a separate
     parameter). Optional filters: ``doc_type`` (decoded 文书类型 equality,
     e.g. 判决书/裁定书/调解书), ``province`` (decoded 省 equality),
+    ``cause`` (案由, resolved via dict_texts to 案由引用 refs; an unknown
+    cause returns an ``invalid_filter`` body with ``valid_causes`` sample and
+    total instead of a silent empty scan),
     ``start_year``/``end_year`` (closed interval on 判决年份). At most 200
     rows; empty or blank queries match nothing without hitting PG.
 
@@ -187,6 +195,40 @@ def wenshu_search(
     if prov is not None:
         params["province"] = prov
         sql += "  AND dp.txt = :province\n"
+    cause_txt = (cause or "").strip() or None
+    if cause_txt is not None:
+        refs = query(
+            "wenshu_db",
+            'SELECT ref_key FROM dict_texts WHERE "列" = :col AND txt = :val',
+            {"col": "案由", "val": cause_txt},
+        )
+        if isinstance(refs, dict):
+            return refs  # domain_unavailable 透传，与既有失败路径一致
+        if not refs:
+            sample = query(
+                "wenshu_db",
+                'SELECT txt FROM dict_texts WHERE "列" = :col'
+                " ORDER BY ref_key LIMIT :cap",
+                {"col": "案由", "cap": _CAUSE_VALID_SAMPLE},
+            )
+            total = query(
+                "wenshu_db",
+                'SELECT count(*) AS n FROM dict_texts WHERE "列" = :col',
+                {"col": "案由"},
+            )
+            valid_causes = ([r["txt"] for r in sample]
+                            if not isinstance(sample, dict) else [])
+            total_count = (total[0]["n"]
+                           if not isinstance(total, dict) and total else 0)
+            return {
+                "status": "invalid_filter",
+                "field": "cause",
+                "valid_causes": valid_causes,
+                "valid_causes_total": total_count,
+                "brand": _BRAND,
+            }
+        params["cause_refs"] = [r["ref_key"] for r in refs]
+        sql += '  AND j."案由引用" = ANY(:cause_refs)\n'
     if start_year is not None:
         params["start_year"] = int(start_year)
         sql += "  AND j.\"判决年份\" >= :start_year\n"

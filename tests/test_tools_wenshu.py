@@ -46,6 +46,15 @@ def _fake_query(rows, calls=None):
     return q
 
 
+def _route_query(route, calls=None):
+    """query 替身：按 SQL 路由返回，字典解析/样本/总数/主查询分开桩。"""
+    def q(dbname, sql, params=None):
+        if calls is not None:
+            calls.append({"dbname": dbname, "sql": sql, "params": params})
+        return route(sql, params)
+    return q
+
+
 def _search_row(title="借款合同纠纷一审", **over):
     base = {
         "doc_id": "f6594c3d5ac779a9", "案号": "（2024）京01民初1号",
@@ -189,6 +198,54 @@ class TestWenshuSearchUnit:
         tw.wenshu_search("合同", province="  河南省  ")
         assert calls[0]["params"]["province"] == "河南省"
         assert "AND dp.txt = :province" in calls[0]["sql"]
+
+    def test_cause_filter_resolves_to_refs_and_hits_sql(self, monkeypatch):
+        calls = []
+
+        def route(sql, params):
+            if "FROM dict_texts" in sql:
+                return [{"ref_key": 1}]
+            return [_search_row(doc_id="d1")]
+
+        monkeypatch.setattr(tw, "query", _route_query(route, calls))
+        out = tw.wenshu_search("合同", cause="劳动争议")
+        assert out["count"] == 1
+        assert calls[0]["params"] == {"col": "案由", "val": "劳动争议"}
+        assert calls[1]["params"]["cause_refs"] == [1]
+        assert 'AND j."案由引用" = ANY(:cause_refs)' in calls[1]["sql"]
+
+    def test_cause_unknown_rejects_with_invalid_filter(self, monkeypatch):
+        """非法案由：返回 invalid_filter + 样本与总数，不查 judgments 主查询。"""
+        calls = []
+
+        def route(sql, params):
+            if "count(*)" in sql:
+                return [{"n": 13903}]
+            if "LIMIT" in sql:
+                return [{"txt": "劳动争议"}, {"txt": "买卖合同纠纷"}]
+            return []  # ref 解析未命中
+
+        monkeypatch.setattr(tw, "query", _route_query(route, calls))
+        out = tw.wenshu_search("合同", cause="劳动争仪")
+        assert out["status"] == "invalid_filter"
+        assert out["field"] == "cause"
+        assert out["valid_causes"] == ["劳动争议", "买卖合同纠纷"]
+        assert out["valid_causes_total"] == 13903
+        # 字典解析 + 样本 + 总数，三次字典查询，未触 judgments 主查询
+        assert len(calls) == 3
+        for c in calls:
+            assert "FROM dict_texts" in c["sql"]
+
+    def test_search_without_cause_keeps_legacy_path(self, monkeypatch):
+        """不传 cause：旧路径逐字不变——无案由 ref 参数、不查案由字典。"""
+        calls = []
+        monkeypatch.setattr(tw, "query",
+                            _fake_query([_search_row(doc_id="d1")], calls))
+        out = tw.wenshu_search("合同")
+        assert out["count"] == 1
+        assert len(calls) == 1
+        assert "cause_refs" not in calls[0]["params"]
+        assert "= ANY(:cause_refs)" not in calls[0]["sql"]
 
     def test_year_interval_closed(self, monkeypatch):
         calls = []
