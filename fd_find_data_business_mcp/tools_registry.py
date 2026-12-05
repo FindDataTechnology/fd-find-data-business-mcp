@@ -149,6 +149,7 @@ def _row(
     unverified: int | None,
     actual_in_source: int | None,
     note: str | None = None,
+    census: bool = False,
 ) -> dict[str, Any]:
     out: dict[str, Any] = {
         "source_db": source_db,
@@ -158,8 +159,11 @@ def _row(
         "verified": verified,
         "unverified": unverified,
         "actual_in_source": actual_in_source,
-        "coverage": _coverage(registered, actual_in_source),
+        # A census anchor is not a live count: coverage is unknown, never 1.0.
+        "coverage": None if census else _coverage(registered, actual_in_source),
     }
+    if census:
+        out["coverage_source"] = "census"
     if note:
         out["note"] = note
     return out
@@ -180,8 +184,10 @@ def registry_coverage() -> dict:
     ``registered_total`` (whole registry), ``verified_total``,
     ``servable_total`` (verified entries ∪ active concepts, cross-source
     dedupe), each with a composition note. Fail-soft: when the registry is
-    unreachable the static part is served with a ``note`` on the envelope,
-    caliber totals are left null with their own note, and nothing raises.
+    unreachable the static part is served with a ``note`` and
+    ``degraded: true`` on the envelope, caliber totals are left null with
+    their own note, per-source ``coverage`` is unknown (never inferred from
+    the census anchor), and nothing raises.
     """
     rows = domain_query(_DB, _COUNTS_SQL)
     live: dict[str, dict[str, Any]] = {}
@@ -192,6 +198,7 @@ def registry_coverage() -> dict:
     results: list[dict[str, Any]] = []
     for source_db, static in _STATIC_SOURCES.items():
         lr = live.get(source_db)
+        census = False
         if lr is not None:
             registered, verified, unverified = (
                 lr["registered"], lr["verified"], lr["unverified"])
@@ -200,12 +207,13 @@ def registry_coverage() -> dict:
             # the verified split is what we cannot know without the registry.
             registered, verified, unverified = (
                 static["actual_in_source"], None, None)
+            census = True
         else:
             registered, verified, unverified = 0, 0, 0
         results.append(_row(
             source_db, static["label_zh"], static["phase"],
             registered, verified, unverified, static["actual_in_source"],
-            static.get("note")))
+            static.get("note"), census=census))
 
     # Sources that registered later and are not in the static map yet —
     # surfaced rather than silently hidden (the UNION's live side).
@@ -248,5 +256,8 @@ def registry_coverage() -> dict:
     }
     if fallback:
         out["note"] = ("registry live counts unavailable; static "
-                       "declarations served (registered = census anchor)")
+                       "declarations served (registered = census anchor; "
+                       "coverage unknown)")
+        out["status"] = "unavailable"
+        out["degraded"] = True
     return out

@@ -240,7 +240,7 @@ class TestSemanticRouter:
 
     def test_duplicate_dates_deduped_first_wins(self, monkeypatch):
         import fd_open_data_mcp.db as odb
-        import fd_open_data_mcp.fetch.cache as cache_mod
+        import fd_open_data_mcp.core as cache_mod
         import fd_open_data_mcp.models as models
 
         concept = models.Concept(id=7, code="gdp", entity_type="country",
@@ -279,7 +279,7 @@ class TestSemanticRouter:
 
     def test_cached_rows_normalized(self, monkeypatch):
         import fd_open_data_mcp.db as odb
-        import fd_open_data_mcp.fetch.cache as cache_mod
+        import fd_open_data_mcp.core as cache_mod
         import fd_open_data_mcp.models as models
 
         concept = models.Concept(id=7, code="gdp", entity_type="country",

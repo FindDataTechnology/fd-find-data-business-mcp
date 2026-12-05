@@ -56,7 +56,7 @@ WHERE o.indicator_code = :icode
   AND o.country_code = ANY(:ccodes)
   AND o.year BETWEEN :sy AND :ey
 ORDER BY o.country_code, o.year
-LIMIT :lim
+LIMIT :lim OFFSET :off
 """
 
 
@@ -116,21 +116,29 @@ def wb_read(
     start_year: int | None = None,
     end_year: int | None = None,
     limit: int = 600,
+    offset: int = 0,
 ) -> dict:
     """Read one indicator's annual series for a list of countries.
 
     ``countries`` accepts ISO3 codes (``CHN``) or Chinese names (``中国``);
     inputs that resolve to no country are simply absent from the result —
-    never fabricated. Returns ``{results, count, truncated}`` with rows
-    ``{year, country, country_name, value, unit, brand}`` ordered by
-    country then year; an indicator or filter with no data is a truthful
-    empty envelope, and a domain failure is passed through unchanged.
+    never fabricated. Returns ``{results, count, truncated, next_offset,
+    total}`` with rows ``{year, country, country_name, value, unit, brand}``
+    ordered deterministically by country then year; an indicator or filter
+    with no data is a truthful empty envelope, and a domain failure is
+    passed through unchanged. ``offset`` pages through the full set and
+    ``next_offset`` is the next page start when more rows remain, else null.
+    ``total`` is null — not cheaply evaluable without a second query, so
+    callers page until ``truncated`` is false.
     """
     code = (indicator_code or "").strip()
     raw = [c.strip() for c in (countries or []) if c and c.strip()]
     if not code or not raw:
         return {"results": [], "count": 0, "truncated": False}
     limit = _clamp(limit, _READ_LIMIT_MAX)
+    offset = int(offset)
+    if offset < 0:
+        raise ValueError("offset must be >= 0")
 
     resolved = domain_query(_DB, _COUNTRY_SQL, {"raw": raw})
     if isinstance(resolved, dict):
@@ -140,7 +148,7 @@ def wb_read(
     ccodes = sorted({r["code"] for r in resolved})
 
     params: dict[str, Any] = {
-        "icode": code, "ccodes": ccodes, "lim": limit + 1,
+        "icode": code, "ccodes": ccodes, "lim": limit + 1, "off": offset,
         "sy": start_year if start_year is not None else -2147483648,
         "ey": end_year if end_year is not None else 2147483647,
     }
@@ -154,4 +162,6 @@ def wb_read(
          "value": _num(r["value"]), "unit": r["unit"], "brand": "finddata"}
         for r in rows[:limit]
     ]
-    return {"results": results, "count": len(results), "truncated": truncated}
+    return {"results": results, "count": len(results), "truncated": truncated,
+            "next_offset": offset + len(results) if truncated else None,
+            "total": None}

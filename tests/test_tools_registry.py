@@ -174,6 +174,7 @@ class TestCoverageUnit:
         monkeypatch.setattr(tr, "domain_query", FakeDomain(fail))
         r = tr.registry_coverage()
         assert "note" in r and "unavailable" in r["note"]
+        assert r["status"] == "unavailable" and r["degraded"] is True
         assert r["count"] == 9
         by = _by_source(r["results"])
         # Phase-1 rows fall back to the census anchor; the verified split
@@ -181,10 +182,22 @@ class TestCoverageUnit:
         assert by["world_bank"]["registered"] == 1499
         assert by["world_bank"]["verified"] is None
         assert by["world_bank"]["unverified"] is None
-        assert by["world_bank"]["coverage"] == 1.0
+        # Negative for the false-green: a census anchor is not a live count,
+        # so coverage must be unknown — never 1.0.
+        assert by["world_bank"]["coverage"] is None
+        assert by["world_bank"]["coverage_source"] == "census"
         # Phase-2 / document-domain rows are fully static and unchanged.
         assert by["ia35"]["registered"] == 0
         assert by["law_db"]["registered"] == 0
+
+    def test_live_counts_still_compute_coverage(self, monkeypatch):
+        # The normal path is unchanged: registered/actual is a real ratio.
+        monkeypatch.setattr(tr, "domain_query", FakeDomain(_first_batch()))
+        r = tr.registry_coverage()
+        assert "degraded" not in r and "status" not in r
+        by = _by_source(r["results"])
+        assert by["world_bank"]["coverage"] == 1.0
+        assert "coverage_source" not in by["world_bank"]
 
     def test_rows_expose_no_exact_source_key(self, monkeypatch):
         # server._strip deletes keys named exactly "source"; source_db must

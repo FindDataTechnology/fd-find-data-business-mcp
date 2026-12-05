@@ -30,7 +30,7 @@ import fd_find_data_business_mcp.server as biz  # noqa: E402
 import fd_find_data_business_mcp.tools_city as tc  # noqa: E402
 import fd_find_data_business_mcp.tools_firms as tf  # noqa: E402
 import fd_find_data_business_mcp.tools_gta as tg  # noqa: E402
-import fd_open_data_mcp.fetch.cache as cache_mod  # noqa: E402
+import fd_open_data_mcp.core as core_mod  # noqa: E402
 import fd_open_data_mcp.fetch.dispatch as dispatch_mod  # noqa: E402
 import fd_find_data_business_mcp.tools_wb as tw  # noqa: E402
 import fd_find_data_business_mcp.tools_yearbook as ty  # noqa: E402
@@ -94,6 +94,8 @@ RANGE_ROWS = {
     7: [_RangeRow(f"2020-01-0{i}", str(i), "万人") for i in (1, 2, 3)],
     8: [_RangeRow(f"2021-01-0{i}", str(i), "万人") for i in (1, 2, 3, 4)],
 }
+# Concept 9 is cold and truthfully empty: the row map is unchanged, and the
+# read-surface guard adds an ``empty`` annotation so "no data" is explicit.
 READ_RANGE_GOLDEN_TEXT = (
     '{"7":['
     '{"date":"2020-01-01","value":1.0,"unit":"万人","brand":"finddata"},'
@@ -104,8 +106,18 @@ READ_RANGE_GOLDEN_TEXT = (
     '{"date":"2021-01-02","value":2.0,"unit":"万人","brand":"finddata"},'
     '{"date":"2021-01-03","value":3.0,"unit":"万人","brand":"finddata"},'
     '{"date":"2021-01-04","value":4.0,"unit":"万人","brand":"finddata"}],'
-    '"9":[]}'
+    '"9":[],'
+    '"empty":{"9":"no_observation"}}'
 )
+
+
+def _coverage(concept_ids, values=None):
+    """Cold-range coverage answer: reachable, no rows, not degraded."""
+    return {cid: {"values": list(values or []),
+                  "degraded": {"degraded": False, "reason": None,
+                               "sources_failed": []},
+                  "served_from": "none"}
+            for cid in concept_ids}
 
 
 @pytest.fixture
@@ -116,12 +128,12 @@ def fake_session(monkeypatch):
 @pytest.fixture
 def golden_reads(fake_session, monkeypatch):
     """The exact fake answers the golden fixtures were captured with."""
-    monkeypatch.setattr(cache_mod, "read_cache",
+    monkeypatch.setattr(core_mod, "read_cache",
                         lambda s, c, t, e, d: READ_HITS.get(d))
-    monkeypatch.setattr(cache_mod, "read_cache_range",
+    monkeypatch.setattr(core_mod, "read_cache_range",
                         lambda s, c, t, e, start, end: RANGE_ROWS.get(c, []))
-    monkeypatch.setattr(dispatch_mod, "read_range",
-                        lambda s, c, t, e, start, end: {})
+    monkeypatch.setattr(dispatch_mod, "read_range_with_coverage",
+                        lambda s, cids, t, e, start, end: _coverage(cids))
 
 
 def _call_tool(name: str, args: dict):
@@ -155,7 +167,7 @@ class TestReadWireContract:
 
     def test_all_unavailable_meta_zero_payload_bare(self, fake_session,
                                                     monkeypatch):
-        monkeypatch.setattr(cache_mod, "read_cache",
+        monkeypatch.setattr(core_mod, "read_cache",
                             lambda s, c, t, e, d: None)
         r = _call_tool("read", {"concept_id": 1, "entity_type": "city",
                                 "entity_id": 1101, "dates": READ_DATES})
@@ -190,7 +202,7 @@ class TestReadRangeWireContract:
                                                  monkeypatch):
         rows = [_RangeRow(f"{1900 + i:04d}-12-31", str(i), "万人")
                 for i in range(120)]
-        monkeypatch.setattr(cache_mod, "read_cache_range",
+        monkeypatch.setattr(core_mod, "read_cache_range",
                             lambda s, c, t, e, start, end: rows)
         r = _call_tool("read_range", {"concept_ids": [7],
                                       "entity_type": "country",
@@ -200,15 +212,16 @@ class TestReadRangeWireContract:
         assert _clean_meta(r.meta)["rows_returned"] == 120
 
     def test_fully_empty_range_meta_zero(self, fake_session, monkeypatch):
-        monkeypatch.setattr(cache_mod, "read_cache_range",
+        monkeypatch.setattr(core_mod, "read_cache_range",
                             lambda s, c, t, e, start, end: [])
-        monkeypatch.setattr(dispatch_mod, "read_range",
-                            lambda s, c, t, e, start, end: {})
+        monkeypatch.setattr(dispatch_mod, "read_range_with_coverage",
+                            lambda s, cids, t, e, start, end: _coverage(cids))
         r = _call_tool("read_range", {"concept_ids": [9],
                                       "entity_type": "country",
                                       "entity_id": 156,
                                       "start": "2024-01-01", "end": "2024-12-31"})
-        assert r.structured_content == {"9": []}
+        assert r.structured_content == {"9": [],
+                                        "empty": {"9": "no_observation"}}
         assert _clean_meta(r.meta)["rows_returned"] == 0
 
     def test_in_process_call_returns_bare_map(self, golden_reads):
@@ -216,7 +229,8 @@ class TestReadRangeWireContract:
                              "2020-01-01", "2021-12-31")
         assert out == {7: json.loads(READ_RANGE_GOLDEN_TEXT)["7"],
                        8: json.loads(READ_RANGE_GOLDEN_TEXT)["8"],
-                       9: []}  # int keys, bare dict — no envelope
+                       9: [],  # int keys, bare dict — no envelope
+                       "empty": {9: "no_observation"}}
 
 
 # --- middleware row-count derivation (unit) --------------------------------------

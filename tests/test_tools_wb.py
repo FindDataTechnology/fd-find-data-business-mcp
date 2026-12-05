@@ -176,6 +176,35 @@ class TestReadUnit:
         monkeypatch.setattr(tw, "domain_query", fake)
         r = tw.wb_read("NY.GDP.PCAP.CD", ["CHN"], limit=3)
         assert r["count"] == 3 and r["truncated"] is True
+        assert r["next_offset"] == 3
+
+    def test_pagination_two_pages_concat_full(self, monkeypatch):
+        full = [_obs_row(year=1960 + i) for i in range(250)]
+
+        class PagedDomain:
+            def __init__(self):
+                self.calls = []
+
+            def __call__(self, dbname, sql, params=None):
+                params = params or {}
+                self.calls.append((dbname, sql, params))
+                if "FROM country" in sql:
+                    return [_country_row()]
+                off, lim = params.get("off", 0), params.get("lim", 10)
+                return full[off:off + lim]
+
+        monkeypatch.setattr(tw, "domain_query", PagedDomain())
+        first = tw.wb_read("X", ["CHN"], limit=200)
+        assert first["truncated"] is True and first["next_offset"] == 200
+        second = tw.wb_read("X", ["CHN"], limit=200, offset=first["next_offset"])
+        assert second["truncated"] is False and second["next_offset"] is None
+        assert [r["year"] for r in first["results"] + second["results"]] == \
+            [r["year"] for r in full]
+
+    def test_negative_offset_rejected(self, monkeypatch):
+        monkeypatch.setattr(tw, "domain_query", FakeDomain([[_country_row()]]))
+        with pytest.raises(ValueError):
+            tw.wb_read("X", ["CHN"], offset=-1)
 
     def test_domain_failure_in_either_step_passes_through(self, monkeypatch):
         fail = {"status": "domain_unavailable", "detail": "TimeoutError"}

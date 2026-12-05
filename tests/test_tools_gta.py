@@ -183,10 +183,43 @@ class TestReadUnit:
         monkeypatch.setattr(tg, "domain_query", fake)
         r = tg.gta_read("b001101000", limit=3)
         assert r["count"] == 3 and r["truncated"] is True
+        # Truncation is only useful if the next page is addressable.
+        assert r["next_offset"] == 3
         row = r["results"][0]
         assert row == {"firm_id": 1, "firm": "某公司", "year": 2020,
                        "value": 100.5, "brand": "finddata"}
         assert not any(k in row for k in _FORBIDDEN)
+
+    def test_pagination_two_pages_no_overlap(self, monkeypatch):
+        full = [_val_row(firm_id=1000 + i, year=2020 + i // 100) for i in range(250)]
+
+        class PagedDomain:
+            def __init__(self):
+                self.calls = []
+
+            def __call__(self, dbname, sql, params=None):
+                params = params or {}
+                self.calls.append((dbname, sql, params))
+                if "FROM variables" in sql:
+                    return [_var_row()]
+                off, lim = params.get("off", 0), params.get("lim", 10)
+                return full[off:off + lim]
+
+        monkeypatch.setattr(tg, "domain_query", PagedDomain())
+        first = tg.gta_read("b001101000", limit=200)
+        assert first["count"] == 200 and first["truncated"] is True
+        assert first["next_offset"] == 200
+        second = tg.gta_read("b001101000", limit=200, offset=first["next_offset"])
+        assert second["count"] == 50 and second["truncated"] is False
+        assert second["next_offset"] is None
+        ids1 = {r["firm_id"] for r in first["results"]}
+        ids2 = {r["firm_id"] for r in second["results"]}
+        assert not (ids1 & ids2) and len(ids1 | ids2) == 250
+
+    def test_negative_offset_rejected(self, monkeypatch):
+        monkeypatch.setattr(tg, "domain_query", FakeDomain([[_var_row()]]))
+        with pytest.raises(ValueError):
+            tg.gta_read("b001101000", offset=-1)
 
     def test_domain_failure_in_either_step_passes_through(self, monkeypatch):
         fail = {"status": "domain_unavailable", "detail": "TimeoutError"}

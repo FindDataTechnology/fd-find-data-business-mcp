@@ -59,7 +59,7 @@ WHERE c.year BETWEEN :sy AND :ey
   AND c.{col} IS NOT NULL
   {firm_clause}
 ORDER BY c.year, c.id_org
-LIMIT :lim
+LIMIT :lim OFFSET :off
 """
 
 _READ_JOIN = """
@@ -71,7 +71,7 @@ WHERE t.year BETWEEN :sy AND :ey
   AND t.{col} IS NOT NULL
   {firm_clause}
 ORDER BY t.year, c.id_org
-LIMIT :lim
+LIMIT :lim OFFSET :off
 """
 
 
@@ -144,21 +144,29 @@ def gta_read(
     end_year: int | None = None,
     firm_ids: list[int] | None = None,
     limit: int = 200,
+    offset: int = 0,
 ) -> dict:
     """Read one panel variable's firm-year values.
 
     ``firm_ids`` accepts firm codes as returned by this tool (strings) or
     short codes/ints, normalized to the store's 6-digit form. Returns
-    ``{results, count, truncated}`` with rows
+    ``{results, count, truncated, next_offset, total}`` with rows
     ``{firm_id, firm, year, value, brand}`` ordered by year then firm; an
     unknown variable returns ``{"status": "unknown_variable"}``; a year
     range with no data is a truthful empty envelope; a domain failure is
-    passed through unchanged.
+    passed through unchanged. Rows are ordered deterministically by
+    ``(year, firm_id)``; ``offset`` pages through the full set and
+    ``next_offset`` is the next page start when more rows remain, else null.
+    ``total`` is null — the count is not cheaply evaluable without a second
+    query, so callers page until ``truncated`` is false.
     """
     name = (variable or "").strip()
     if not name or not _VAR_NAME_RE.match(name):
         return {"status": "unknown_variable", "variable": variable}
     limit = _clamp(limit, _READ_LIMIT_MAX)
+    offset = int(offset)
+    if offset < 0:
+        raise ValueError("offset must be >= 0")
 
     meta = domain_query(_DB, _VAR_SQL, {"name": name})
     if isinstance(meta, dict):
@@ -179,6 +187,7 @@ def gta_read(
         "sy": start_year if start_year is not None else -2147483648,
         "ey": end_year if end_year is not None else 2147483647,
         "lim": limit + 1,
+        "off": offset,
     }
     if firms:
         params["firms"] = firms
@@ -191,4 +200,6 @@ def gta_read(
          "value": _num(r["value"]), "brand": "finddata"}
         for r in rows[:limit]
     ]
-    return {"results": results, "count": len(results), "truncated": truncated}
+    return {"results": results, "count": len(results), "truncated": truncated,
+            "next_offset": offset + len(results) if truncated else None,
+            "total": None}

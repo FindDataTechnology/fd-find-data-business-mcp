@@ -108,7 +108,8 @@ class TestFailSoftEndToEnd:
             # quietly when it is not (dev machine without tunnel).
             if os.environ.get("FD_OPEN_DATA_MCP_DATABASE_URL"):
                 core = server.list_concepts()
-                assert isinstance(core, list)
+                assert isinstance(core, dict)
+                assert isinstance(core["results"], list)
         finally:
             # monkeypatch restores the env, but engines cached under the bad
             # URL survive — drop them so later tests start clean.
